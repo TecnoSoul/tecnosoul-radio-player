@@ -7,6 +7,9 @@ One version covers the app, the packages and the WordPress plugin.
 ### Added
 - App: `@capacitor/ios` and the steps to build for iOS.
 
+### Fixed
+- WordPress and websites: a stream interrupted by a call or a voice message can resume when the browser allows it. Before, the player stopped for good.
+
 ### Changed
 - Licensing: the app (GPL-3.0) now has an [exception](LICENSE-EXCEPTION.md) that allows distributing it through application stores. The MIT folders name TecnoSoul as copyright holder.
 

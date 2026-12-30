@@ -11,7 +11,9 @@ const isOnline = () => globalThis.navigator?.onLine !== false
 /**
  * Plays one live stream at a time on an HTML audio element.
  *
- * States: idle | loading | playing | reconnecting | error
+ * States: idle | loading | playing | reconnecting | paused | error
+ * `paused` means paused from outside (a call, a voice message, headphones): the
+ * source is kept, or the browser would not try to resume it.
  * Fires `change` whenever `state` or `attempts` change.
  */
 export class LivePlayer extends EventTarget {
@@ -24,12 +26,14 @@ export class LivePlayer extends EventTarget {
   #retryTimer = null
   #watchdogTimer = null
   #lastTime = 0
+  #resumeOnVisible = false // the browser tried to resume, but was not allowed to play
 
   #onOnline = () => {
-    if (this.#wantsToPlay && this.#state !== 'playing') this.#connect()
+    if (this.active && this.#state !== 'playing') this.#connect()
   }
   #onVisible = () => {
-    if (document.visibilityState === 'visible' && this.#retryTimer) this.#connect()
+    if (document.visibilityState !== 'visible') return
+    if (this.#retryTimer || this.#resumeOnVisible) this.#connect()
   }
 
   constructor({ audio = new Audio() } = {}) {
@@ -43,9 +47,9 @@ export class LivePlayer extends EventTarget {
     return this.#state
   }
 
-  /** True from play() until stop(), also while connecting or reconnecting. */
+  /** True while playing, connecting or reconnecting. Not while paused from outside. */
   get active() {
-    return this.#wantsToPlay
+    return this.#wantsToPlay && this.#state !== 'paused'
   }
 
   get url() {
@@ -82,12 +86,13 @@ export class LivePlayer extends EventTarget {
   }
 
   toggle(url) {
-    if (this.#wantsToPlay && url === this.#url) this.stop()
+    if (this.active && url === this.#url) this.stop()
     else this.play(url)
   }
 
   #end(state) {
     this.#wantsToPlay = false
+    this.#resumeOnVisible = false
     release(this)
     globalThis.removeEventListener?.('online', this.#onOnline)
     globalThis.document?.removeEventListener('visibilitychange', this.#onVisible)
@@ -101,21 +106,28 @@ export class LivePlayer extends EventTarget {
 
   #connect() {
     this.#clearTimers()
+    this.#resumeOnVisible = false
     this.#lastTime = 0
     this.#setState(this.#hasPlayed ? 'reconnecting' : 'loading')
     this.#audio.src = this.#url
     this.#audio.load()
-    // Autoplay blocked: retrying is useless, it takes another click. Every
-    // other failure also arrives as an `error` event.
+    // Autoplay blocked: retrying is useless, it takes another click or, after an
+    // interruption, a visible page. Every other failure also arrives as an `error` event.
     this.#audio.play()?.catch((err) => {
-      if (err.name === 'NotAllowedError') this.stop()
+      if (err.name !== 'NotAllowedError' || !this.active) return
+      if (!this.#hasPlayed) {
+        this.stop()
+        return
+      }
+      this.#pauseFromOutside()
+      this.#resumeOnVisible = true
     })
     this.#armWatchdog(ATTEMPT_TIMEOUT_MS)
   }
 
   #scheduleReconnect() {
     // A stall followed by an error is one single drop
-    if (!this.#wantsToPlay || this.#retryTimer) return
+    if (!this.active || this.#retryTimer) return
     this.#attempts++
     if (!this.#hasPlayed && this.#attempts > MAX_FIRST_PLAY_RETRIES) {
       this.#end('error')
@@ -127,6 +139,20 @@ export class LivePlayer extends EventTarget {
       () => this.#connect(),
       reconnectDelay(this.#attempts, isOnline())
     )
+  }
+
+  #pauseFromOutside() {
+    this.#clearTimers()
+    this.#setState('paused')
+  }
+
+  #resumeFromOutside() {
+    // On iPhone the resumed element fires `playing` but stays silent. Closing it and
+    // connecting again brings the sound back, and returns to the present.
+    this.#audio.pause()
+    this.#audio.removeAttribute('src')
+    this.#audio.load()
+    this.#connect()
   }
 
   #armWatchdog(ms) {
@@ -155,6 +181,7 @@ export class LivePlayer extends EventTarget {
       this.#hasPlayed = true
       this.#attempts = 0
       this.#setState('playing')
+      this.#armWatchdog(STALL_TIMEOUT_MS) // `playing` is a promise: time must advance
     })
 
     for (const type of ['waiting', 'stalled']) {
@@ -170,13 +197,21 @@ export class LivePlayer extends EventTarget {
       clearTimeout(this.#watchdogTimer)
     })
 
-    // Paused from outside (headphones, lock screen). Browsers also fire `pause`
-    // right before `ended`: that one is a drop, not a pause. While reconnecting the
-    // element still holds the error of the drop, and a pause must count anyway.
+    // Paused from outside (a call, a voice message, headphones, lock screen): keep the
+    // source, or the browser does not resume it when the interruption ends.
+    // Browsers also fire `pause` right before `ended`: that one is a drop, not a pause.
+    // While reconnecting the element still holds the error of the drop, and a pause
+    // must count anyway.
     audio.addEventListener('pause', () => {
       if (!this.#wantsToPlay || !audio.paused || audio.ended) return
       if (audio.error && this.#state === 'playing') return
-      this.stop()
+      if (this.#hasPlayed && !audio.error) this.#pauseFromOutside()
+      else this.stop()
+    })
+
+    // Resumed from outside. Our own play() never runs in the `paused` state
+    audio.addEventListener('play', () => {
+      if (this.#state === 'paused' && !audio.paused) this.#resumeFromOutside()
     })
 
     // A live stream never ends: `ended` means the server closed the connection

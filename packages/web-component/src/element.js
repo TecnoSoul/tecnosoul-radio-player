@@ -11,6 +11,7 @@ const STATUS = {
   loading: 'Conectando…',
   playing: 'En vivo',
   reconnecting: 'Reconectando…',
+  paused: 'En pausa',
   error: 'No se pudo conectar',
 }
 const LONG_OUTAGE_STATUS = 'Sin conexión. Seguimos intentando…'
@@ -67,7 +68,9 @@ export class RadioPlayerElement extends HTMLElement {
 
   attributeChangedCallback(name, previous, value) {
     if (previous === value) return
-    if (name === 'stream-url' && this.#player.active) this.#player.stop()
+    if (name === 'stream-url' && (this.#player.active || this.#player.state === 'paused')) {
+      this.#player.stop()
+    }
     if (name === 'station-name') this.#renderState()
     if (name === 'station-image') this.#showImage(value)
     if (name === 'accent-color') this.style.setProperty('--lap-accent', value)
