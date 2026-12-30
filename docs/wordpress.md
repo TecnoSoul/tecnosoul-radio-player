@@ -21,6 +21,7 @@ The stream URL is visible in the page source: do not use the shortcode for priva
 ## Known limits
 
 - Chrome on Android does not reconnect while the screen is off. Unattended playback on a phone needs a native app.
+- On iPhone, after a call or a voice message the stream resumes when the visitor returns to the page, not before.
 - A stream that fails from the first play is retried 3 times and then shows an error. Once it has sounded, it is retried until stopped.
 
 ## Coming from LiveAudioPlayer
